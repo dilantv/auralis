@@ -66,6 +66,20 @@ YTDLP = find_binary("yt-dlp", (
 FFMPEG = find_binary("ffmpeg", ("/data/data/com.termux/files/usr/bin/ffmpeg",))
 
 
+def read_ytdlp_version():
+    if not YTDLP:
+        return ""
+    try:
+        return subprocess.check_output(
+            [YTDLP, "--version"], text=True, timeout=10, stderr=subprocess.DEVNULL
+        ).strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+YTDLP_VERSION = read_ytdlp_version()
+
+
 def get_save_dir():
     """Phone storage folder visible in other apps (Music/Auralis)."""
     home = Path.home()
@@ -298,19 +312,11 @@ class Handler(BaseHTTPRequestHandler):
         qs = parse_qs(u.query)
 
         if u.path == "/health":
-            version = ""
-            if YTDLP:
-                try:
-                    version = subprocess.check_output(
-                        [YTDLP, "--version"], text=True, timeout=10, stderr=subprocess.DEVNULL
-                    ).strip()
-                except (OSError, subprocess.SubprocessError):
-                    version = ""
             with JOBS_LOCK:
                 active = sum(1 for j in JOBS.values() if j.get("status") in ("queued", "running"))
             return self.send_json(200, {
                 "ok": bool(YTDLP and FFMPEG),
-                "ytdlp": version,
+                "ytdlp": YTDLP_VERSION,
                 "saveDir": str(get_save_dir()),
                 "active": active,
                 "error": None if (YTDLP and FFMPEG) else "yt-dlp ou ffmpeg introuvable",
