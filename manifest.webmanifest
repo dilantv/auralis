@@ -1,0 +1,18 @@
+{
+  "name": "Auralis — Ta musique, réinventée",
+  "short_name": "Auralis",
+  "description": "Lecteur de musique local élégant : égaliseur 10 bandes, playlists, favoris, file d'attente et minuteur.",
+  "lang": "fr",
+  "dir": "ltr",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#07070f",
+  "theme_color": "#07070f",
+  "categories": ["music", "entertainment"],
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable" }
+  ]
+}
