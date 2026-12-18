@@ -10,7 +10,7 @@
   const esc = (str = '') => String(str).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const uid = () => 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
-  const APP_VERSION = 'v15';
+  const APP_VERSION = 'v16';
 
   function fmtTime(sec) {
     if (!isFinite(sec) || sec < 0) sec = 0;
@@ -132,6 +132,10 @@
     ytLastQuery: '',
     ytAutoQuery: '',
     ytAutoTried: false,
+    searchYt: [],
+    searchYtQuery: '',
+    searchYtPending: '',
+    searchYtLoading: false,
     bridgeUrl: defaultSettings.bridgeUrl,
     bridge: { ok: null },
     dlJobs: {}
@@ -576,10 +580,10 @@
     });
     const pls = state.playlists.filter(p => p.name.toLowerCase().includes(q.toLowerCase()));
     let html = '<div class="section-head" style="margin-bottom:6px"><div><h1 style="font-size:26px;margin:0">Résultats</h1>' +
-      '<p style="margin:4px 0 0;color:var(--muted-2);font-size:13px">pour « ' + esc(q) + ' »</p></div></div>';
+      '<p style="margin:4px 0 0;color:var(--muted-2);font-size:13px">pour « ' + esc(q) + ' »</p></div></div>' +
+      '<div class="dl-panel" id="dlPanel" hidden></div>';
     if (!tracks.length && !artistsMap.size && !pls.length) {
-      html += emptyHTML('music', 'Aucun résultat', 'Essayez un autre titre, artiste ou playlist.');
-      return html;
+      html += emptyHTML('music', 'Aucun résultat local', 'Essayez un autre titre, artiste ou playlist — ou cherchez sur YouTube ci-dessous.');
     }
     if (artistsMap.size) {
       html += '<div class="results-label">Artistes</div><div class="artist-grid">' +
@@ -595,6 +599,20 @@
     }
     if (pls.length) {
       html += '<div class="results-label">Playlists</div><div class="pl-grid">' + pls.map(playlistCardHTML).join('') + '</div>';
+    }
+    const ytReady = (state.bridge && state.bridge.ok === true) || !!state.ytKey;
+    const ytPending = state.searchYtLoading && state.searchYtPending === q;
+    const ytDone = state.searchYtQuery === q;
+    if (ytReady && (ytPending || ytDone)) {
+      html += '<div class="section-head" style="margin:22px 0 12px"><div><h2 style="margin:0;font-size:19px;font-weight:600">YouTube</h2>' +
+        '<p style="margin:2px 0 0;font-size:12.5px;color:var(--muted-2)">' +
+        (ytPending ? 'Recherche sur YouTube…' : plural(state.searchYt.length, 'résultat') + ' YouTube pour « ' + esc(q) + ' »') +
+        '</p></div></div>';
+      if (ytDone && state.searchYt.length) {
+        html += '<div class="yt-grid">' + state.searchYt.map(ytCardHTML).join('') + '</div>';
+      } else if (ytDone && !ytPending && !state.searchYt.length) {
+        html += '<p class="tool-note">Aucun résultat YouTube pour cette recherche.</p>';
+      }
     }
     return html;
   }
@@ -751,32 +769,87 @@
     finally { ytSearching = false; }
   }
 
+  async function fetchYouTubeApiItems(q) {
+    const url = 'https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoEmbeddable=true&maxResults=12&q=' +
+      encodeURIComponent(q) + '&key=' + encodeURIComponent(state.ytKey);
+    const res = await fetch(url);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const msg = data && data.error && data.error.message ? data.error.message : 'recherche impossible';
+      throw new Error(msg);
+    }
+    return (data.items || []).filter(it => it.id && it.id.videoId).map(it => ({
+      source: 'youtube', kind: 'video', key: 'youtube:' + it.id.videoId, videoId: it.id.videoId,
+      url: 'https://www.youtube.com/watch?v=' + it.id.videoId,
+      title: it.snippet.title, artist: it.snippet.channelTitle || 'YouTube',
+      thumb: (it.snippet.thumbnails && ((it.snippet.thumbnails.medium || it.snippet.thumbnails.default) || {}).url) ||
+        ('https://i.ytimg.com/vi/' + it.id.videoId + '/mqdefault.jpg')
+    }));
+  }
+
   async function searchYouTubeApi(q) {
     toast('Recherche YouTube…');
     try {
-      const url = 'https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoEmbeddable=true&maxResults=12&q=' +
-        encodeURIComponent(q) + '&key=' + encodeURIComponent(state.ytKey);
-      const res = await fetch(url);
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        const msg = data && data.error && data.error.message ? data.error.message : 'recherche impossible';
-        toast('YouTube : ' + msg);
-        return;
-      }
-      const items = (data.items || []).filter(it => it.id && it.id.videoId).map(it => ({
-        source: 'youtube', kind: 'video', key: 'youtube:' + it.id.videoId, videoId: it.id.videoId,
-        url: 'https://www.youtube.com/watch?v=' + it.id.videoId,
-        title: it.snippet.title, artist: it.snippet.channelTitle || 'YouTube',
-        thumb: (it.snippet.thumbnails && ((it.snippet.thumbnails.medium || it.snippet.thumbnails.default) || {}).url) ||
-          ('https://i.ytimg.com/vi/' + it.id.videoId + '/mqdefault.jpg')
-      }));
+      const items = await fetchYouTubeApiItems(q);
       state.ytResults = items;
       state.ytAutoQuery = '';
       if (state.view === 'online') renderView();
       toast(items.length ? plural(items.length, 'résultat') + ' YouTube.' : 'Aucun résultat YouTube.');
     } catch (e) {
-      toast('Recherche YouTube impossible. Vérifiez la connexion et la clé API.');
+      toast('YouTube : ' + ((e && e.message) || 'recherche impossible'));
     }
+  }
+
+  /* Recherche YouTube depuis la barre de recherche globale (vue Résultats) */
+  let searchYtTimer = null, searchYtSeq = 0;
+
+  function scheduleSearchViewYouTube(rawQ) {
+    const q = String(rawQ || '').trim();
+    clearTimeout(searchYtTimer);
+    if (q.length < 2) return;
+    const bridgeReady = state.bridge && state.bridge.ok === true;
+    if (!bridgeReady && !state.ytKey) {
+      if (state.bridge && state.bridge.ok === null) {
+        refreshBridge(true).then(ok => {
+          if (ok && state.view === 'search' && state.query.trim() === q) scheduleSearchViewYouTube(q);
+        });
+      }
+      return;
+    }
+    if (state.searchYtQuery === q && state.searchYt.length) return;
+    searchYtTimer = setTimeout(() => runSearchViewYouTube(q), 450);
+  }
+
+  async function runSearchViewYouTube(q) {
+    if (state.view !== 'search' || state.query.trim() !== q) return;
+    const seq = ++searchYtSeq;
+    state.searchYtLoading = true;
+    state.searchYtPending = q;
+    if (state.view === 'search') renderView();
+    try {
+      const bridgeReady = state.bridge && state.bridge.ok === true;
+      const items = bridgeReady ? await searchYouTubeBridge(q) : await fetchYouTubeApiItems(q);
+      if (seq !== searchYtSeq) return;
+      state.searchYt = items;
+      state.searchYtQuery = q;
+    } catch (e) {
+      if (seq !== searchYtSeq) return;
+      state.searchYt = [];
+      state.searchYtQuery = q;
+    } finally {
+      if (seq === searchYtSeq) {
+        state.searchYtLoading = false;
+        if (state.view === 'search' && state.query.trim() === q) renderView();
+      }
+    }
+  }
+
+  function findYtResult(id) {
+    const a = state.ytResults.find(x => x.videoId === id);
+    if (a) return { it: a, list: state.ytResults };
+    const b = state.searchYt.find(x => x.videoId === id);
+    if (b) return { it: b, list: state.searchYt };
+    return null;
   }
 
   /* ------------------------------------- YouTube offline (pont local Termux) */
@@ -1001,6 +1074,8 @@
       bindOnlineInput();
       updateDlPanel();
       refreshBridge(true).then(ok => { if (ok) autoLoadYouTube(); });
+    } else if (state.view === 'search') {
+      updateDlPanel();
     }
   }
 
@@ -2324,8 +2399,8 @@
         break;
       }
       case 'yt-download': {
-        const it = state.ytResults.find(x => x.videoId === el.dataset.id);
-        if (it) downloadYouTube(it.url);
+        const found = findYtResult(el.dataset.id);
+        if (found) downloadYouTube(found.it.url);
         break;
       }
       case 'saved-download': {
@@ -2423,15 +2498,16 @@
         toast('Clé API retirée.');
         break;
       case 'yt-play': {
-        const it = state.ytResults.find(x => x.videoId === el.dataset.id);
-        if (it) playOnline(it, state.ytResults);
+        const found = findYtResult(el.dataset.id);
+        if (found) playOnline(found.it, found.list);
         break;
       }
       case 'yt-play-all':
         if (state.ytResults.length) playOnline(state.ytResults[0], state.ytResults);
         break;
       case 'yt-save': {
-        const it = state.ytResults.find(x => x.videoId === el.dataset.id);
+        const found = findYtResult(el.dataset.id);
+        const it = found && found.it;
         if (!it) break;
         if (isOnlineSaved(it)) { toast('Déjà dans ma sélection.'); break; }
         saveOnlineItem(it);
@@ -2599,7 +2675,9 @@
       closeMenu();
       renderView();
       setNav();
+      scheduleSearchViewYouTube(q);
     } else {
+      clearTimeout(searchYtTimer);
       state.view = 'home';
       renderView();
       setNav();

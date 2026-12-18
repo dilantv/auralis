@@ -72,6 +72,17 @@ YTDLP = find_binary("yt-dlp", (
     os.path.expanduser("~/.local/bin/yt-dlp"),
 ))
 FFMPEG = find_binary("ffmpeg", ("/data/data/com.termux/files/usr/bin/ffmpeg",))
+NODE = find_binary("node", ("/data/data/com.termux/files/usr/bin/node",))
+DENO = find_binary("deno", ("/data/data/com.termux/files/usr/bin/deno",))
+
+# YouTube blocks many formats (HTTP 403) unless its JS signature challenges are
+# solved. yt-dlp needs a JS runtime (node or deno) plus the EJS solver script.
+# The solver is fetched once from GitHub and cached by yt-dlp.
+EJS_ARGS = []
+if NODE:
+    EJS_ARGS = ["--js-runtimes", "node", "--remote-components", "ejs:github"]
+elif DENO:
+    EJS_ARGS = ["--js-runtimes", "deno", "--remote-components", "ejs:github"]
 
 
 def read_ytdlp_version():
@@ -203,7 +214,7 @@ def resolve_audio_url(video_id):
     url = f"https://www.youtube.com/watch?v={video_id}"
     cmd = [
         YTDLP, "-f", "bestaudio[ext=m4a]/bestaudio/best", "-g",
-        "--no-playlist", "--no-warnings", "--no-color", url,
+        "--no-playlist", "--no-warnings", "--no-color", *EJS_ARGS, url,
     ]
     try:
         out = subprocess.check_output(cmd, text=True, timeout=30, stderr=subprocess.DEVNULL)
@@ -254,7 +265,7 @@ def run_job(job, video_id):
     cmd = [
         YTDLP, "--no-playlist", "--newline", "--no-warnings", "--no-color",
         "-x", "--audio-format", "mp3", "--audio-quality", "0",
-        "--embed-metadata", "--write-info-json",
+        "--embed-metadata", "--write-info-json", *EJS_ARGS,
         "-o", os.path.join(tmp, "%(id)s.%(ext)s"), url,
     ]
     try:
@@ -278,6 +289,8 @@ def run_job(job, video_id):
         if rc != 0:
             err = next((l for l in reversed(tail) if "ERROR" in l), tail[-1] if tail else "")
             err = re.sub(r"^ERROR:\s*", "", err)[:300]
+            if "403" in err:
+                err += " — format bloqué par YouTube (réessayez ou mettez yt-dlp à jour)"
             raise RuntimeError(err or f"yt-dlp a échoué (code {rc})")
 
         files = [Path(tmp) / n for n in os.listdir(tmp)]

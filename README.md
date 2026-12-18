@@ -56,6 +56,11 @@ menu ⋮ → « Ajouter à l'écran d'accueil » pour l'installer comme applicat
   la musique continue écran verrouillé / application en arrière-plan, avec égaliseur,
   file d'attente, Media Session et commandes de notification. Sans pont, repli sur
   l'iframe YouTube officielle.
+- **Recherche globale + YouTube** : la barre de recherche en haut cherche dans la
+  bibliothèque locale et interroge aussi YouTube (pont local, sinon clé API) pour afficher
+  les mêmes cartes jouables/téléchargeables. La lecture et le téléchargement YouTube
+  utilisent le runtime JavaScript `node` + le solveur EJS de yt-dlp pour éviter les
+  erreurs 403 de YouTube.
 - **Android Auto** : Auralis est une PWA ; Android Auto n'accepte que des applications
   natives (MediaBrowserService). La Media Session (titre, artiste, lecture/pause, suivant,
   précédent, ±10 s) est exposée pour les écrans verrouillés, notifications et autoradios
