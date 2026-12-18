@@ -59,6 +59,7 @@
     link: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1.5 1.5"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1.5-1.5"/></svg>',
     bookmark: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12v17l-6-4-6 4z"/></svg>',
     yt: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="4"/><path d="m10 9.5 5 2.5-5 2.5z"/></svg>',
+    download: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>',
     folder: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M3 11h18"/></svg>',
     prev: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5v14"/><path d="M19 5 9 12l10 7z"/></svg>',
     next: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 5v14"/><path d="M5 5l10 7-10 7z"/></svg>'
@@ -88,6 +89,7 @@
     playlists: [], favorites: [], recent: [], playCounts: {}, online: [],
     accent: 'violet', shuffle: false, repeat: 'off',
     volume: 0.9, muted: false, speed: 1, sort: 'added',
+    bridgeUrl: 'http://127.0.0.1:8790',
     eq: { enabled: true, preset: 'flat', gains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }
   };
 
@@ -124,7 +126,10 @@
     onlineIndex: -1,
     onlineQuery: '',
     ytKey: '',
-    ytResults: []
+    ytResults: [],
+    bridgeUrl: defaultSettings.bridgeUrl,
+    bridge: { ok: null },
+    dlJobs: {}
   };
 
   const ACCENTS = {
@@ -141,7 +146,8 @@
         playlists: state.playlists, favorites: state.favorites, recent: state.recent,
         playCounts: state.playCounts, online: state.online, accent: state.accent, shuffle: state.shuffle,
         repeat: state.repeat, volume: state.volume, muted: state.muted,
-        speed: state.speed, sort: state.sort, eq: state.eq, ytKey: state.ytKey
+        speed: state.speed, sort: state.sort, eq: state.eq, ytKey: state.ytKey,
+        bridgeUrl: state.bridgeUrl
       }));
     } catch (e) { /* quota */ }
   }
@@ -164,6 +170,7 @@
       if (typeof s.speed === 'number') state.speed = s.speed;
       if (typeof s.sort === 'string') state.sort = s.sort;
       if (typeof s.ytKey === 'string') state.ytKey = s.ytKey;
+      if (typeof s.bridgeUrl === 'string' && /^https?:\/\//.test(s.bridgeUrl)) state.bridgeUrl = s.bridgeUrl.replace(/\/+$/, '');
       if (s.eq && Array.isArray(s.eq.gains) && s.eq.gains.length === 10) {
         state.eq.gains = s.eq.gains.map(g => clamp(Number(g) || 0, -12, 12));
         state.eq.enabled = s.eq.enabled !== false;
@@ -588,11 +595,12 @@
 
   function savedItemHTML(it) {
     const isYT = it.source === 'youtube';
-    return '<div class="saved-item" data-action="online-open" data-key="' + esc(it.key) + '" role="button" tabindex="0">' +
+    return '<div class="saved-item' + (isYT ? ' has-dl' : '') + '" data-action="online-open" data-key="' + esc(it.key) + '" role="button" tabindex="0">' +
       '<div class="saved-ico ' + (isYT ? 'yt' : 'sp') + '">' + (isYT ? ICONS.yt : ICONS.music) + '</div>' +
       '<div style="min-width:0"><div class="saved-name">' + esc(it.title || (isYT ? 'Vidéo YouTube' : 'Spotify')) + '</div>' +
       '<div class="saved-sub">' + esc(it.artist || (isYT ? 'YouTube' : 'Spotify')) + '</div></div>' +
       '<span class="badge ' + (isYT ? 'yt' : 'sp') + '">' + (isYT ? 'YouTube' : 'Spotify') + '</span>' +
+      (isYT ? '<button class="icon-btn small" data-action="saved-download" data-key="' + esc(it.key) + '" aria-label="Télécharger pour hors-ligne" title="Télécharger hors-ligne">' + ICONS.download + '</button>' : '') +
       '<button class="icon-btn small" data-action="online-delete" data-key="' + esc(it.key) + '" aria-label="Retirer de la sélection">' + ICONS.close + '</button>' +
       '</div>';
   }
@@ -602,25 +610,49 @@
       '<span class="yt-thumb"><img src="' + esc(it.thumb) + '" alt="" loading="lazy" referrerpolicy="no-referrer"/>' +
       '<span class="yt-play" aria-hidden="true">' + ICONS.play + '</span>' +
       '<button class="icon-btn yt-save-btn" data-action="yt-save" data-id="' + esc(it.videoId) + '" aria-label="Enregistrer dans ma sélection" title="Enregistrer">' + ICONS.bookmark + '</button>' +
+      '<button class="icon-btn yt-dl-btn" data-action="yt-download" data-id="' + esc(it.videoId) + '" aria-label="Télécharger pour hors-ligne" title="Télécharger hors-ligne">' + ICONS.download + '</button>' +
       '</span>' +
       '<span class="yt-title">' + esc(it.title) + '</span>' +
       '<span class="yt-channel">' + esc(it.artist) + '</span>' +
       '</div>';
   }
 
+  function bridgeStatusHTML() {
+    const b = state.bridge;
+    let cls = '', txt = 'Pont local : vérification…';
+    if (b && b.ok === true) {
+      cls = 'on';
+      txt = 'Pont local connecté' + (b.saveDir ? ' · enregistrement dans ' + b.saveDir : '');
+    } else if (b && b.ok === false) {
+      cls = 'off';
+      txt = 'Pont local hors ligne' + (b.error ? ' (' + b.error + ')' : '');
+    }
+    return '<span class="bridge-dot ' + cls + '" aria-hidden="true"></span>' +
+      '<span class="bridge-txt">' + esc(txt) + '</span>' +
+      '<button class="text-btn" type="button" data-action="bridge-check">Vérifier</button>';
+  }
+
   function renderOnline() {
     const saved = state.online;
     let html = '<div class="section-head" style="margin-bottom:16px"><div><h1 style="font-size:28px;margin:0">En ligne</h1>' +
-      '<p style="margin:4px 0 0;color:var(--muted-2);font-size:13px">YouTube et Spotify · lecture sans téléchargement</p></div></div>';
+      '<p style="margin:4px 0 0;color:var(--muted-2);font-size:13px">YouTube et Spotify · lecture en ligne ou hors-ligne</p></div></div>';
     html += '<div class="online-box">' +
       '<label class="online-input">' + ICONS.link +
       '<input id="onlineInput" type="text" value="' + esc(state.onlineQuery || '') + '" placeholder="Collez un lien YouTube ou Spotify, ou tapez une recherche…" autocomplete="off" aria-label="Lien ou recherche"/>' +
       '</label>' +
       '<div class="online-actions">' +
       '<button class="btn btn-primary" data-action="online-play">' + ICONS.play + '<span>Écouter</span></button>' +
+      '<button class="btn btn-ghost" data-action="online-download">' + ICONS.download + '<span>Télécharger</span></button>' +
       '<button class="btn btn-ghost" data-action="online-paste">Coller</button>' +
       '</div>' +
-      '<p class="tool-note">Détection automatique des liens YouTube et Spotify. La vidéo YouTube est lue en audio seul ; Spotify utilise son lecteur officiel intégré (extraits de 30 s sans compte).</p>' +
+      '<p class="tool-note">Détection automatique des liens YouTube et Spotify. La vidéo YouTube est lue en audio seul ; Spotify utilise son lecteur officiel intégré (extraits de 30 s sans compte). « Télécharger » enregistre l\'audio de la vidéo YouTube dans Musique/Auralis et l\'ajoute à votre bibliothèque hors-ligne.</p>' +
+      '<div class="bridge-row" id="bridgeStatus">' + bridgeStatusHTML() + '</div>' +
+      '<details class="yt-key bridge-help"><summary>Activer le téléchargement (pont local Termux)</summary>' +
+      '<p class="tool-note" style="margin-top:10px">Le téléchargement passe par un petit serveur local (yt-dlp) qui tourne sur ce téléphone. Dans Termux, lancez :</p>' +
+      '<p class="bridge-cmd">sh ~/auralis/yt-bridge/start.sh</p>' +
+      '<p class="tool-note">Laissez Termux ouvert, puis revenez ici et touchez « Vérifier ». Le MP3 est enregistré dans <b>Musique/Auralis</b> et ajouté à la bibliothèque pour l\'écoute hors-ligne. Téléchargez uniquement des contenus que vous êtes en droit de conserver.</p>' +
+      '</details>' +
+      '<div class="dl-panel" id="dlPanel" hidden></div>' +
       (state.ytKey
         ? '<div class="yt-key-row"><span class="badge">Recherche YouTube active</span><button class="text-btn" data-action="clear-yt-key">Retirer la clé</button></div>'
         : '<details class="yt-key"><summary>Activer la recherche YouTube (clé API)</summary>' +
@@ -678,6 +710,192 @@
     }
   }
 
+  /* ------------------------------------- YouTube offline (pont local Termux) */
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const DL_ACTIVE = ['starting', 'queued', 'running', 'saving'];
+  const isDlActive = j => !!j && DL_ACTIVE.includes(j.status);
+  const bridgeBase = () => String(state.bridgeUrl || defaultSettings.bridgeUrl).replace(/\/+$/, '');
+  const bridgeURL = path => bridgeBase() + path;
+
+  async function fetchWithTimeout(url, opts = {}, ms = 8000) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), ms);
+    try {
+      return await fetch(url, { ...opts, signal: ctrl.signal, cache: 'no-store' });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  let bridgeChecking = null;
+  function refreshBridge(force) {
+    if (bridgeChecking && !force) return bridgeChecking;
+    bridgeChecking = (async () => {
+      try {
+        const res = await fetchWithTimeout(bridgeURL('/health'), {}, 3500);
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const d = await res.json().catch(() => ({}));
+        if (d && d.ok === false && d.error) {
+          state.bridge = { ok: false, error: d.error };
+        } else {
+          state.bridge = { ok: true, saveDir: d.saveDir || '', ytdlp: d.ytdlp || '' };
+        }
+      } catch (e) {
+        state.bridge = { ok: false, error: (e && e.name === 'AbortError') ? 'délai dépassé' : 'injoignable' };
+      } finally {
+        bridgeChecking = null;
+      }
+      updateBridgeUI();
+      return state.bridge.ok === true;
+    })();
+    return bridgeChecking;
+  }
+
+  function updateBridgeUI() {
+    const el = $('#bridgeStatus');
+    if (el) el.innerHTML = bridgeStatusHTML();
+  }
+
+  function updateDlPanel() {
+    const panel = $('#dlPanel');
+    const jobs = Object.values(state.dlJobs);
+    if (panel) {
+      if (!jobs.length) {
+        panel.hidden = true;
+        panel.innerHTML = '';
+      } else {
+        panel.hidden = false;
+        panel.innerHTML = '<div class="dl-head">Téléchargements hors-ligne</div>' + jobs.map(j => {
+          const active = isDlActive(j);
+          const pct = Math.max(0, Math.min(100, Math.round(j.percent || 0)));
+          let status;
+          if (j.status === 'error') status = 'Erreur : ' + esc(j.error || 'inconnue');
+          else if (j.status === 'done') status = 'Terminé · ajouté à la bibliothèque' + (j.savedTo ? ' · enregistré dans Musique/Auralis' : '');
+          else if (j.status === 'saving') status = 'Ajout à la bibliothèque…';
+          else if (j.status === 'starting' || j.status === 'queued') status = 'Préparation…';
+          else status = 'Téléchargement… ' + pct + '%';
+          return '<div class="dl-item ' + esc(j.status) + '">' +
+            '<div class="dl-row"><span class="dl-name">' + esc(j.title || 'Vidéo YouTube') + '</span>' +
+            (active ? '' : '<button class="icon-btn small" data-action="dl-dismiss" data-id="' + esc(j.videoId) + '" aria-label="Retirer" title="Retirer">' + ICONS.close + '</button>') +
+            '</div>' +
+            (j.status === 'error' ? '' : '<div class="dl-bar"><span style="width:' + (j.status === 'done' ? 100 : pct) + '%"></span></div>') +
+            '<div class="dl-status">' + status + '</div>' +
+            '</div>';
+        }).join('');
+      }
+    }
+    $$('[data-action="yt-download"]').forEach(btn => {
+      btn.classList.toggle('busy', isDlActive(state.dlJobs[btn.dataset.id]));
+    });
+  }
+
+  async function importDownloadedTrack(file, meta) {
+    if (meta.videoId && state.tracks.some(t => t.videoId === meta.videoId)) return false;
+    const duration = Number(meta.duration) || await readDuration(file);
+    const record = {
+      id: uid(), title: meta.title || file.name, artist: meta.artist || 'YouTube', album: meta.album || 'YouTube',
+      fileName: file.name, size: file.size, type: file.type || 'audio/mpeg', duration,
+      addedAt: Date.now(), blob: file,
+      source: 'youtube', videoId: meta.videoId || '', sourceUrl: meta.sourceUrl || ''
+    };
+    await idbPut(record);
+    state.tracks.push(record);
+    renderSidebar();
+    return true;
+  }
+
+  async function downloadYouTube(url) {
+    const det = detectOnline(url);
+    if (!det || det.source !== 'youtube' || !det.videoId) {
+      toast('Lien de vidéo YouTube requis pour le téléchargement.');
+      return;
+    }
+    const id = det.videoId;
+    if (isDlActive(state.dlJobs[id])) { toast('Téléchargement déjà en cours.'); return; }
+    const known = state.ytResults.find(x => x.videoId === id) || state.online.find(x => x.videoId === id) || {};
+    const job = { videoId: id, url: det.url, title: known.title || 'Vidéo YouTube', status: 'starting', percent: 0 };
+    state.dlJobs[id] = job;
+    updateDlPanel();
+
+    const healthy = (state.bridge && state.bridge.ok === true) ? true : await refreshBridge(true);
+    if (!healthy) {
+      job.status = 'error';
+      job.error = 'pont local injoignable (serveur Termux arrêté ?)';
+      updateDlPanel();
+      toast('Pont local hors ligne : lancez « sh ~/auralis/yt-bridge/start.sh » dans Termux.');
+      return;
+    }
+
+    let jobId = null;
+    try {
+      job.status = 'queued';
+      updateDlPanel();
+      const res = await fetchWithTimeout(bridgeURL('/download'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: det.url })
+      }, 15000);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.id) throw new Error(data.error || 'refusé par le pont local');
+      jobId = data.id;
+      job.jobId = jobId;
+      job.status = 'running';
+      updateDlPanel();
+
+      let meta = null;
+      for (;;) {
+        await sleep(700);
+        const pr = await fetchWithTimeout(bridgeURL('/progress?id=' + encodeURIComponent(jobId)), {}, 8000);
+        const st = await pr.json().catch(() => ({}));
+        if (st.status === 'running' || st.status === 'queued') {
+          job.percent = Number(st.percent) || job.percent || 0;
+          if (st.title) job.title = st.title;
+          updateDlPanel();
+          continue;
+        }
+        if (st.status === 'error') throw new Error(st.error || 'téléchargement impossible');
+        if (st.status === 'done') { meta = st.meta || {}; break; }
+        throw new Error('réponse inattendue du pont local');
+      }
+
+      job.status = 'saving';
+      job.percent = 100;
+      if (meta.title) job.title = meta.title;
+      updateDlPanel();
+
+      const fileRes = await fetchWithTimeout(bridgeURL('/file?id=' + encodeURIComponent(jobId)), {}, 180000);
+      if (!fileRes.ok) throw new Error('fichier indisponible');
+      const blob = await fileRes.blob();
+      const ext = String(meta.ext || 'mp3').toLowerCase();
+      const MIME = {
+        mp3: 'audio/mpeg', m4a: 'audio/mp4', mp4: 'audio/mp4', opus: 'audio/ogg',
+        ogg: 'audio/ogg', webm: 'audio/webm', wav: 'audio/wav', flac: 'audio/flac'
+      };
+      const artist = meta.artist || 'YouTube';
+      const title = meta.title || job.title;
+      const fileName = (artist + ' - ' + title + '.' + ext).replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_').slice(0, 160);
+      const file = new File([blob], fileName, { type: MIME[ext] || blob.type || 'audio/mpeg' });
+      const added = await importDownloadedTrack(file, {
+        title, artist, duration: Number(meta.duration) || 0, album: 'YouTube',
+        videoId: meta.videoId || id, sourceUrl: det.url
+      });
+      job.status = 'done';
+      job.percent = 100;
+      job.savedTo = meta.savedTo || '';
+      updateDlPanel();
+      if (['home', 'library', 'search'].includes(state.view)) renderView();
+      toast('« ' + title + ' » ' + (added ? 'ajouté à la bibliothèque hors-ligne' : 'déjà dans la bibliothèque') +
+        (meta.savedTo ? ' · enregistré dans Musique/Auralis' : '') + '.');
+    } catch (e) {
+      job.status = 'error';
+      job.error = (e && e.message) || 'erreur inconnue';
+      updateDlPanel();
+      toast('Téléchargement impossible : ' + job.error);
+    } finally {
+      if (jobId) fetchWithTimeout(bridgeURL('/job?id=' + encodeURIComponent(jobId)), { method: 'DELETE' }, 5000).catch(() => {});
+    }
+  }
+
   function emptyHTML(icon, title, text, extra = '') {
     const ic = {
       music: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V6l11-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></svg>',
@@ -710,7 +928,11 @@
     // restore sort control listener (select id)
     const sort = $('#sortSelect');
     if (sort) sort.addEventListener('change', () => { state.sort = sort.value; saveSettings(); renderView(); });
-    if (state.view === 'online') bindOnlineInput();
+    if (state.view === 'online') {
+      bindOnlineInput();
+      updateDlPanel();
+      refreshBridge();
+    }
   }
 
   function bindOnlineInput() {
@@ -1932,6 +2154,37 @@
         }
         break;
       }
+      case 'online-download': {
+        const input = $('#onlineInput');
+        const text = (input ? input.value : '').trim();
+        let det = text ? detectOnline(text) : null;
+        if (text && !det) { toast('Collez un lien YouTube valide pour télécharger.'); break; }
+        if (det && (det.source !== 'youtube' || !det.videoId)) { toast('Le téléchargement est réservé aux vidéos YouTube.'); break; }
+        if (!det) {
+          const cur = state.onlineItem;
+          if (cur && cur.source === 'youtube' && cur.videoId && cur.url) det = cur;
+        }
+        if (!det) { toast('Collez un lien de vidéo YouTube puis touchez Télécharger.'); break; }
+        downloadYouTube(det.url);
+        break;
+      }
+      case 'yt-download': {
+        const it = state.ytResults.find(x => x.videoId === el.dataset.id);
+        if (it) downloadYouTube(it.url);
+        break;
+      }
+      case 'saved-download': {
+        const it = state.online.find(s => s.key === el.dataset.key);
+        if (it && it.source === 'youtube' && it.url) downloadYouTube(it.url);
+        break;
+      }
+      case 'bridge-check':
+        refreshBridge(true).then(ok => toast(ok ? 'Pont local connecté.' : 'Pont local hors ligne : lancez le serveur dans Termux.'));
+        break;
+      case 'dl-dismiss':
+        delete state.dlJobs[el.dataset.id];
+        updateDlPanel();
+        break;
       case 'online-paste': {
         if (!navigator.clipboard || !navigator.clipboard.readText) { toast('Presse-papiers indisponible. Collez avec un appui long.'); break; }
         navigator.clipboard.readText().then(text => {
