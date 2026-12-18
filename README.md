@@ -3,6 +3,8 @@
 Lecteur de musique local, original et hors-ligne (PWA). Application web autonome,
 sans dépendance ni compte : vos fichiers audio restent sur votre appareil (IndexedDB).
 
+En ligne : https://dilantv.github.io/auralis/
+
 ## Lancer
 
 ```bash
@@ -16,6 +18,9 @@ menu ⋮ → « Ajouter à l'écran d'accueil » pour l'installer comme applicat
 ## Fonctionnalités
 
 - Import de fichiers audio locaux (sélecteur ou glisser-déposer), stockés dans IndexedDB.
+- **Scan automatique** : bouton « Scanner ma musique / un dossier » pour analyser un dossier
+  (dossier Musique du téléphone) et importer tous les fichiers audio trouvés, sans doublons.
+  Utilise le sélecteur de dossier quand le navigateur le permet, sinon le choix de dossier.
 - Lecture : play/pause, précédent/suivant, aléatoire, répétition (hors / file / titre),
   avance de 5 s aux flèches, vitesse 0,75× à 2×, minuteur de sommeil (15/30/60 min).
 - Égaliseur 10 bandes (–12 à +12 dB) avec 7 presets : Plat, Bass, Vocal, Rock, Pop, Électro, Jazz.
