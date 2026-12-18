@@ -25,6 +25,8 @@ import subprocess
 import tempfile
 import threading
 import time
+import urllib.error
+import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -50,6 +52,9 @@ JOBS_LOCK = threading.Lock()
 SEARCH_CACHE = {}
 SEARCH_CACHE_TTL = 300
 SEARCH_LOCK = threading.Lock()
+STREAM_CACHE = {}
+STREAM_TTL = 3600
+STREAM_LOCK = threading.Lock()
 
 
 def find_binary(name, extra_paths=()):
@@ -184,6 +189,38 @@ def search_youtube(query, limit=12):
             for k in sorted(SEARCH_CACHE, key=lambda k: SEARCH_CACHE[k][0])[:15]:
                 SEARCH_CACHE.pop(k, None)
     return items
+
+
+def resolve_audio_url(video_id):
+    """Return a direct googlevideo audio URL (cached ~1 h) for a video id."""
+    if not YTDLP:
+        raise RuntimeError("yt-dlp introuvable dans Termux")
+    now = time.time()
+    with STREAM_LOCK:
+        hit = STREAM_CACHE.get(video_id)
+        if hit and hit[1] > now:
+            return hit[0]
+    url = f"https://www.youtube.com/watch?v={video_id}"
+    cmd = [
+        YTDLP, "-f", "bestaudio[ext=m4a]/bestaudio/best", "-g",
+        "--no-playlist", "--no-warnings", "--no-color", url,
+    ]
+    try:
+        out = subprocess.check_output(cmd, text=True, timeout=30, stderr=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("résolution du flux trop lente")
+    except subprocess.CalledProcessError:
+        raise RuntimeError("flux audio indisponible")
+    urls = [line.strip() for line in out.splitlines() if line.strip().startswith("http")]
+    if not urls:
+        raise RuntimeError("flux audio introuvable")
+    direct = urls[-1]
+    with STREAM_LOCK:
+        STREAM_CACHE[video_id] = (direct, now + STREAM_TTL)
+        if len(STREAM_CACHE) > 60:
+            for k in list(STREAM_CACHE)[:20]:
+                STREAM_CACHE.pop(k, None)
+    return direct
 
 
 def safe_name(text, fallback="audio"):
@@ -321,7 +358,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Access-Control-Allow-Origin", origin)
             self.send_header("Vary", "Origin")
             self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
-            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, Range")
+            self.send_header("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges")
             self.send_header("Access-Control-Allow-Private-Network", "true")
             self.send_header("Access-Control-Max-Age", "600")
 
@@ -346,6 +384,61 @@ class Handler(BaseHTTPRequestHandler):
             return json.loads(self.rfile.read(length).decode("utf-8"))
         except (ValueError, UnicodeDecodeError):
             return None
+
+    def proxy_stream(self, video_id):
+        """Proxy the googlevideo audio stream with CORS + Range for <audio> playback."""
+        last_error = ""
+        for attempt in (1, 2):
+            try:
+                direct = resolve_audio_url(video_id)
+            except RuntimeError as exc:
+                last_error = str(exc)
+                continue
+            req = urllib.request.Request(direct)
+            req.add_header("User-Agent", "Mozilla/5.0 (Android 15; Mobile) AuralisBridge")
+            rng = self.headers.get("Range")
+            if rng:
+                req.add_header("Range", rng)
+            try:
+                upstream = urllib.request.urlopen(req, timeout=30)
+            except urllib.error.HTTPError as exc:
+                last_error = f"amont HTTP {exc.code}"
+                with STREAM_LOCK:
+                    STREAM_CACHE.pop(video_id, None)
+                if exc.code in (403, 410, 416) and attempt == 1:
+                    continue
+                return self.send_json(502, {"error": last_error})
+            except (urllib.error.URLError, TimeoutError, OSError) as exc:
+                last_error = f"amont injoignable ({exc})"
+                return self.send_json(502, {"error": last_error})
+
+            status = getattr(upstream, "status", 200)
+            headers = upstream.headers
+            length = headers.get("Content-Length")
+            self.send_response(status)
+            self.send_cors()
+            self.send_header("Content-Type", headers.get("Content-Type", "audio/mp4"))
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Cache-Control", "no-store")
+            if length:
+                self.send_header("Content-Length", length)
+            else:
+                self.send_header("Connection", "close")
+            if headers.get("Content-Range"):
+                self.send_header("Content-Range", headers.get("Content-Range"))
+            self.end_headers()
+            try:
+                while True:
+                    chunk = upstream.read(64 * 1024)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            finally:
+                upstream.close()
+            return None
+        return self.send_json(502, {"error": last_error or "flux indisponible"})
 
     def job_for(self, jid):
         with JOBS_LOCK:
@@ -407,6 +500,12 @@ class Handler(BaseHTTPRequestHandler):
             if job.get("status") == "done":
                 out["meta"] = job.get("meta")
             return self.send_json(200, out)
+
+        if u.path == "/stream":
+            vid = (qs.get("v") or [""])[0]
+            if not VIDEO_ID_RE.match(vid):
+                return self.send_json(400, {"error": "identifiant vidéo invalide"})
+            return self.proxy_stream(vid)
 
         if u.path == "/file":
             job = self.job_for((qs.get("id") or [""])[0])

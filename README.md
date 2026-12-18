@@ -51,6 +51,15 @@ menu ⋮ → « Ajouter à l'écran d'accueil » pour l'installer comme applicat
 - **Recherche et suggestions automatiques** : avec le pont local, l'onglet En ligne charge
   automatiquement des résultats YouTube (dernière recherche, sinon « musique populaire »)
   sans clé API, et la barre de recherche interroge YouTube via yt-dlp.
+- **Lecture YouTube en arrière-plan** : avec le pont local, les vidéos YouTube sont lues
+  via un flux audio proxifié (`/stream`, compatible Range) dans l'élément audio natif :
+  la musique continue écran verrouillé / application en arrière-plan, avec égaliseur,
+  file d'attente, Media Session et commandes de notification. Sans pont, repli sur
+  l'iframe YouTube officielle.
+- **Android Auto** : Auralis est une PWA ; Android Auto n'accepte que des applications
+  natives (MediaBrowserService). La Media Session (titre, artiste, lecture/pause, suivant,
+  précédent, ±10 s) est exposée pour les écrans verrouillés, notifications et autoradios
+  Bluetooth. La vidéo n'est pas autorisée sur Android Auto pour les applications tierces.
 - Raccourcis : Espace lecture, ←/→ ±5 s, M muet, S aléatoire, F favori, Échap fermer.
 
 ## Télécharger depuis YouTube (pont local Termux)
