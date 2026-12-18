@@ -598,12 +598,14 @@
   }
 
   function ytCardHTML(it) {
-    return '<button class="yt-card" data-action="yt-play" data-id="' + esc(it.videoId) + '">' +
+    return '<div class="yt-card" data-action="yt-play" data-id="' + esc(it.videoId) + '" role="button" tabindex="0">' +
       '<span class="yt-thumb"><img src="' + esc(it.thumb) + '" alt="" loading="lazy" referrerpolicy="no-referrer"/>' +
-      '<span class="yt-play" aria-hidden="true">' + ICONS.play + '</span></span>' +
+      '<span class="yt-play" aria-hidden="true">' + ICONS.play + '</span>' +
+      '<button class="icon-btn yt-save-btn" data-action="yt-save" data-id="' + esc(it.videoId) + '" aria-label="Enregistrer dans ma sélection" title="Enregistrer">' + ICONS.bookmark + '</button>' +
+      '</span>' +
       '<span class="yt-title">' + esc(it.title) + '</span>' +
       '<span class="yt-channel">' + esc(it.artist) + '</span>' +
-      '</button>';
+      '</div>';
   }
 
   function renderOnline() {
@@ -632,6 +634,7 @@
       html += '<div class="section-head" style="margin-bottom:12px"><div><h2 style="margin:0;font-size:19px;font-weight:600">Résultats YouTube</h2>' +
         '<p style="margin:2px 0 0;font-size:12.5px;color:var(--muted-2)">Choisissez ce que vous voulez écouter</p></div>' +
         '<div class="toolbar-left"><button class="btn btn-ghost" data-action="yt-play-all">' + ICONS.play + '<span>Tout lire</span></button>' +
+        '<button class="btn btn-ghost" data-action="yt-save-all">' + ICONS.bookmark + '<span>Tout enregistrer</span></button>' +
         '<button class="btn btn-ghost" data-action="yt-clear">Effacer</button></div></div>' +
         '<div class="yt-grid">' + state.ytResults.map(ytCardHTML).join('') + '</div>';
     }
@@ -1271,23 +1274,30 @@
   function updateSaveBtn() {
     paintMini();
   }
+  function isOnlineSaved(item) {
+    return !!(item && state.online.find(s => s.key === item.key));
+  }
+  function saveOnlineItem(item) {
+    if (!item || isOnlineSaved(item)) return false;
+    state.online.push({
+      key: item.key, source: item.source, kind: item.kind,
+      videoId: item.videoId || null, list: item.list || null,
+      spotifyType: item.spotifyType || null, spotifyId: item.spotifyId || null,
+      query: item.query || null, url: item.url || '',
+      title: item.title || (item.source === 'youtube' ? 'Vidéo YouTube' : 'Spotify'),
+      artist: item.artist || (item.source === 'youtube' ? 'YouTube' : 'Spotify'),
+      addedAt: Date.now()
+    });
+    return true;
+  }
   function toggleSaveOnline() {
     const item = state.onlineItem;
     if (!item) return;
-    const idx = state.online.findIndex(s => s.key === item.key);
-    if (idx >= 0) {
-      state.online.splice(idx, 1);
+    if (isOnlineSaved(item)) {
+      state.online = state.online.filter(s => s.key !== item.key);
       toast('Retiré de ma sélection.');
     } else {
-      state.online.push({
-        key: item.key, source: item.source, kind: item.kind,
-        videoId: item.videoId || null, list: item.list || null,
-        spotifyType: item.spotifyType || null, spotifyId: item.spotifyId || null,
-        query: item.query || null, url: item.url || '',
-        title: item.title || (item.source === 'youtube' ? 'Vidéo YouTube' : 'Spotify'),
-        artist: item.artist || (item.source === 'youtube' ? 'YouTube' : 'Spotify'),
-        addedAt: Date.now()
-      });
+      saveOnlineItem(item);
       toast('Enregistré dans ma sélection en ligne.');
     }
     saveSettings();
@@ -2012,6 +2022,25 @@
       case 'yt-play-all':
         if (state.ytResults.length) playOnline(state.ytResults[0], state.ytResults);
         break;
+      case 'yt-save': {
+        const it = state.ytResults.find(x => x.videoId === el.dataset.id);
+        if (!it) break;
+        if (isOnlineSaved(it)) { toast('Déjà dans ma sélection.'); break; }
+        saveOnlineItem(it);
+        saveSettings();
+        renderView();
+        toast('Enregistré dans ma sélection en ligne.');
+        break;
+      }
+      case 'yt-save-all': {
+        let added = 0;
+        state.ytResults.forEach(it => { if (saveOnlineItem(it)) added++; });
+        if (!added) { toast('Tous les résultats sont déjà enregistrés.'); break; }
+        saveSettings();
+        renderView();
+        toast(plural(added, 'lien') + ' enregistré' + (added > 1 ? 's' : '') + '.');
+        break;
+      }
       case 'yt-clear':
         state.ytResults = [];
         renderView();

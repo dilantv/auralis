@@ -41,9 +41,9 @@ menu ⋮ → « Ajouter à l'écran d'accueil » pour l'installer comme applicat
   suivant, progression, file, volume, minuteur, écran verrouillé) : aucun panneau flottant
   ne bloque l'application. Spotify affiche son lecteur officiel dans l'écran « En lecture ».
   Recherche YouTube avec résultats à choisir via une clé API Data v3 (stockée sur l'appareil),
-  sinon la recherche lance directement les résultats en audio. « Ma sélection en ligne »
-  garde vos liens ; plusieurs liens ou la sélection forment une file avec avance automatique.
-  Aucun téléchargement, tout passe par les lecteurs officiels.
+  sinon la recherche lance directement les résultats en audio. Chaque résultat peut être
+  enregistré (ou « Tout enregistrer ») dans « Ma sélection en ligne » : les titres sont alors
+  importés comme liens jouables via le lecteur officiel, sans téléchargement.
 - Raccourcis : Espace lecture, ←/→ ±5 s, M muet, S aléatoire, F favori, Échap fermer.
 
 ## Fichiers
