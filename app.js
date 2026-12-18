@@ -10,6 +10,7 @@
   const esc = (str = '') => String(str).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const uid = () => 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+  const APP_VERSION = 'v13';
 
   function fmtTime(sec) {
     if (!isFinite(sec) || sec < 0) sec = 0;
@@ -631,6 +632,7 @@
       cls = 'off';
       txt = 'Pont local hors ligne' + (b.error ? ' (' + b.error + ')' : '');
     }
+    txt += ' · Auralis ' + APP_VERSION;
     return '<span class="bridge-dot ' + cls + '" aria-hidden="true"></span>' +
       '<span class="bridge-txt">' + esc(txt) + '</span>' +
       '<button class="text-btn" type="button" data-action="bridge-check">Vérifier</button>';
