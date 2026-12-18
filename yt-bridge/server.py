@@ -34,7 +34,9 @@ from urllib.parse import quote, urlparse, parse_qs
 
 HOST = os.environ.get("AURALIS_BRIDGE_HOST", "127.0.0.1")
 PORT = int(os.environ.get("AURALIS_BRIDGE_PORT", "8790"))
-MAX_ACTIVE_JOBS = int(os.environ.get("AURALIS_BRIDGE_MAX_JOBS", "3"))
+MAX_WORKERS = int(os.environ.get("AURALIS_BRIDGE_MAX_JOBS", "2"))
+MAX_QUEUED = int(os.environ.get("AURALIS_BRIDGE_MAX_QUEUE", "30"))
+JOB_SEM = threading.Semaphore(MAX_WORKERS)
 JOB_TTL = 30 * 60  # seconds a finished job is kept if the app never fetched it
 
 ALLOWED_ORIGINS = {"https://dilantv.github.io"}
@@ -268,7 +270,14 @@ def run_job(job, video_id):
         "--embed-metadata", "--write-info-json", *EJS_ARGS,
         "-o", os.path.join(tmp, "%(id)s.%(ext)s"), url,
     ]
+    acquired = False
     try:
+        JOB_SEM.acquire()
+        acquired = True
+        if job.get("cancelled"):
+            raise RuntimeError("annulé")
+        job["status"] = "running"
+        job["updatedAt"] = time.time()
         proc = subprocess.Popen(
             cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             stdin=subprocess.DEVNULL, text=True, errors="replace", bufsize=1,
@@ -342,6 +351,8 @@ def run_job(job, video_id):
         job["status"] = "error"
         job["error"] = str(exc)
     finally:
+        if acquired:
+            JOB_SEM.release()
         job["updatedAt"] = time.time()
         job["proc"] = None
 
@@ -564,9 +575,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(503, {"error": "yt-dlp ou ffmpeg introuvable dans Termux"})
 
         with JOBS_LOCK:
-            active = sum(1 for j in JOBS.values() if j.get("status") in ("queued", "running"))
-            if active >= MAX_ACTIVE_JOBS:
-                return self.send_json(429, {"error": "trop de téléchargements simultanés"})
+            pending = sum(1 for j in JOBS.values() if j.get("status") in ("queued", "running"))
+            if pending >= MAX_QUEUED:
+                return self.send_json(429, {"error": "file de téléchargement pleine"})
             jid = uuid.uuid4().hex[:12]
             job = {
                 "id": jid, "videoId": video_id, "status": "queued", "percent": 0.0,
@@ -586,6 +597,7 @@ class Handler(BaseHTTPRequestHandler):
         with JOBS_LOCK:
             job = JOBS.pop(jid, None)
         if job:
+            job["cancelled"] = True
             proc = job.get("proc")
             if proc and proc.poll() is None:
                 try:

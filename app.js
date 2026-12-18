@@ -10,7 +10,7 @@
   const esc = (str = '') => String(str).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const uid = () => 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
-  const APP_VERSION = 'v16';
+  const APP_VERSION = 'v17';
 
   function fmtTime(sec) {
     if (!isFinite(sec) || sec < 0) sec = 0;
@@ -91,6 +91,7 @@
     accent: 'violet', shuffle: false, repeat: 'off',
     volume: 0.9, muted: false, speed: 1, sort: 'added',
     bridgeUrl: 'http://127.0.0.1:8790',
+    enhance: true,
     eq: { enabled: true, preset: 'flat', gains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }
   };
 
@@ -113,6 +114,7 @@
     sort: defaultSettings.sort,
     filter: 'all',
     accent: defaultSettings.accent,
+    enhance: defaultSettings.enhance,
     eq: { ...defaultSettings.eq, gains: [...defaultSettings.eq.gains] },
     volume: defaultSettings.volume,
     muted: defaultSettings.muted,
@@ -156,7 +158,7 @@
         playCounts: state.playCounts, online: state.online, accent: state.accent, shuffle: state.shuffle,
         repeat: state.repeat, volume: state.volume, muted: state.muted,
         speed: state.speed, sort: state.sort, eq: state.eq, ytKey: state.ytKey,
-        ytLastQuery: state.ytLastQuery, bridgeUrl: state.bridgeUrl
+        ytLastQuery: state.ytLastQuery, bridgeUrl: state.bridgeUrl, enhance: state.enhance
       }));
     } catch (e) { /* quota */ }
   }
@@ -181,6 +183,7 @@
       if (typeof s.ytKey === 'string') state.ytKey = s.ytKey;
       if (typeof s.ytLastQuery === 'string') state.ytLastQuery = s.ytLastQuery;
       if (typeof s.bridgeUrl === 'string' && /^https?:\/\//.test(s.bridgeUrl)) state.bridgeUrl = s.bridgeUrl.replace(/\/+$/, '');
+      if (typeof s.enhance === 'boolean') state.enhance = s.enhance;
       if (s.eq && Array.isArray(s.eq.gains) && s.eq.gains.length === 10) {
         state.eq.gains = s.eq.gains.map(g => clamp(Number(g) || 0, -12, 12));
         state.eq.enabled = s.eq.enabled !== false;
@@ -240,8 +243,16 @@
   /* ---------------------------------------------------------------- audio */
   const audio = $('#audio');
   const audioEl = audio;
-  let actx = null, sourceNode = null, preamp = null, limiter = null, analyser = null, eqFilters = [];
+  let actx = null, sourceNode = null, preamp = null, limiter = null, analyser = null, eqFilters = [], enhNodes = [];
   const EQ_FREQS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
+  // Auto Enhance: gentle cleanup curve (rumble cut, mud cut, presence + air) applied before EQ.
+  const ENHANCE_BANDS = [
+    { type: 'highpass', freq: 40, q: 0.7, gain: 0 },
+    { type: 'peaking', freq: 250, q: 1.0, gain: -1.2 },
+    { type: 'peaking', freq: 2500, q: 0.9, gain: 2.5 },
+    { type: 'peaking', freq: 7000, q: 1.4, gain: -1.0 },
+    { type: 'highshelf', freq: 11000, q: 0.7, gain: 1.8 }
+  ];
   const EQ_PRESETS = {
     flat: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
     bass: [7, 6, 5, 3, 1, 0, -1, -1, 0, 0],
@@ -281,19 +292,48 @@
     analyser.fftSize = 256;
     analyser.smoothingTimeConstant = 0.82;
 
+    enhNodes = ENHANCE_BANDS.map(cfg => {
+      const f = actx.createBiquadFilter();
+      f.type = cfg.type;
+      f.frequency.value = cfg.freq;
+      if (cfg.type === 'peaking') f.Q.value = cfg.q;
+      f.gain.value = 0;
+      return f;
+    });
+
     let node = sourceNode;
     node.connect(preamp); node = preamp;
+    for (const n of enhNodes) { node.connect(n); node = n; }
     for (const f of eqFilters) { node.connect(f); node = f; }
     node.connect(limiter);
     limiter.connect(analyser);
     analyser.connect(actx.destination);
-    updatePreamp();
+    applyEnhance();
+  }
+
+  function applyEnhance() {
+    const on = state.enhance !== false;
+    if (actx && enhNodes.length) {
+      ENHANCE_BANDS.forEach((cfg, i) => {
+        const n = enhNodes[i];
+        if (cfg.type === 'highpass') n.frequency.value = on ? cfg.freq : 10;
+        else n.gain.value = on ? cfg.gain : 0;
+      });
+      updatePreamp();
+    }
+    ['#enhanceToggle', '#enhanceChip'].forEach(sel => {
+      const el = $(sel);
+      if (!el) return;
+      el.classList.toggle('on', on);
+      el.textContent = on ? 'Auto activé' : 'Auto désactivé';
+    });
   }
 
   function updatePreamp() {
     if (!preamp || !actx) return;
-    const maxBoost = state.eq.enabled ? Math.max(0, ...state.eq.gains) : 0;
-    const headroomDb = Math.min(6, maxBoost * 0.4);
+    const eqBoost = state.eq.enabled ? Math.max(0, ...state.eq.gains) : 0;
+    const enhBoost = state.enhance !== false ? 2.5 : 0;
+    const headroomDb = Math.min(6, (eqBoost + enhBoost) * 0.4);
     preamp.gain.value = Math.pow(10, -headroomDb / 20) * 0.9;
   }
 
@@ -604,10 +644,13 @@
     const ytPending = state.searchYtLoading && state.searchYtPending === q;
     const ytDone = state.searchYtQuery === q;
     if (ytReady && (ytPending || ytDone)) {
+      const ytToolbar = (ytDone && state.searchYt.length && !ytPending)
+        ? '<div class="toolbar-left"><button class="btn btn-ghost" data-action="search-yt-download-all">' + ICONS.download + '<span>Tout télécharger</span></button></div>'
+        : '';
       html += '<div class="section-head" style="margin:22px 0 12px"><div><h2 style="margin:0;font-size:19px;font-weight:600">YouTube</h2>' +
         '<p style="margin:2px 0 0;font-size:12.5px;color:var(--muted-2)">' +
         (ytPending ? 'Recherche sur YouTube…' : plural(state.searchYt.length, 'résultat') + ' YouTube pour « ' + esc(q) + ' »') +
-        '</p></div></div>';
+        '</p></div>' + ytToolbar + '</div>';
       if (ytDone && state.searchYt.length) {
         html += '<div class="yt-grid">' + state.searchYt.map(ytCardHTML).join('') + '</div>';
       } else if (ytDone && !ytPending && !state.searchYt.length) {
@@ -693,12 +736,16 @@
         '<p style="margin:2px 0 0;font-size:12.5px;color:var(--muted-2)">' + (autoQ ? 'Chargés automatiquement · « ' + esc(autoQ) + ' »' : 'Choisissez ce que vous voulez écouter') + '</p></div>' +
         '<div class="toolbar-left"><button class="btn btn-ghost" data-action="yt-play-all">' + ICONS.play + '<span>Tout lire</span></button>' +
         '<button class="btn btn-ghost" data-action="yt-save-all">' + ICONS.bookmark + '<span>Tout enregistrer</span></button>' +
+        '<button class="btn btn-ghost" data-action="yt-download-all">' + ICONS.download + '<span>Tout télécharger</span></button>' +
         '<button class="btn btn-ghost" data-action="yt-clear">Effacer</button></div></div>' +
         '<div class="yt-grid">' + state.ytResults.map(ytCardHTML).join('') + '</div>';
     }
 
+    const savedYt = saved.filter(s => s.source === 'youtube' && s.url);
     html += '<div class="section-head" style="margin-bottom:12px;margin-top:28px"><div><h2 style="margin:0;font-size:19px;font-weight:600">Ma sélection en ligne</h2>' +
-      '<p style="margin:2px 0 0;font-size:12.5px;color:var(--muted-2)">' + plural(saved.length, 'lien') + ' enregistré' + (saved.length > 1 ? 's' : '') + '</p></div></div>';
+      '<p style="margin:2px 0 0;font-size:12.5px;color:var(--muted-2)">' + plural(saved.length, 'lien') + ' enregistré' + (saved.length > 1 ? 's' : '') + '</p></div>' +
+      (savedYt.length ? '<div class="toolbar-left"><button class="btn btn-ghost" data-action="saved-download-all">' + ICONS.download + '<span>Tout télécharger</span></button></div>' : '') +
+      '</div>';
     if (!saved.length) {
       html += emptyHTML('music', 'Aucun lien enregistré', 'Pendant une lecture en ligne, touchez le marque-page pour la retrouver ici.');
       return html;
@@ -907,7 +954,11 @@
         panel.innerHTML = '';
       } else {
         panel.hidden = false;
-        panel.innerHTML = '<div class="dl-head">Téléchargements hors-ligne</div>' + jobs.map(j => {
+        const activeCount = jobs.filter(isDlActive).length;
+        const doneCount = jobs.filter(j => j.status === 'done').length;
+        const summary = (activeCount ? activeCount + ' en cours' : '') +
+          (doneCount ? (activeCount ? ' · ' : '') + doneCount + ' terminé' + (doneCount > 1 ? 's' : '') : '');
+        panel.innerHTML = '<div class="dl-head"><span>Téléchargements hors-ligne</span>' + (summary ? '<span>' + summary + '</span>' : '') + '</div>' + jobs.map(j => {
           const active = isDlActive(j);
           const pct = Math.max(0, Math.min(100, Math.round(j.percent || 0)));
           let status;
@@ -946,7 +997,7 @@
     return true;
   }
 
-  async function downloadYouTube(url) {
+  async function downloadYouTube(url, titleHint) {
     const det = detectOnline(url);
     if (!det || det.source !== 'youtube' || !det.videoId) {
       toast('Lien de vidéo YouTube requis pour le téléchargement.');
@@ -954,8 +1005,9 @@
     }
     const id = det.videoId;
     if (isDlActive(state.dlJobs[id])) { toast('Téléchargement déjà en cours.'); return; }
-    const known = state.ytResults.find(x => x.videoId === id) || state.online.find(x => x.videoId === id) || {};
-    const job = { videoId: id, url: det.url, title: known.title || 'Vidéo YouTube', status: 'starting', percent: 0 };
+    const known = state.ytResults.find(x => x.videoId === id) || state.searchYt.find(x => x.videoId === id) ||
+      state.online.find(x => x.videoId === id) || {};
+    const job = { videoId: id, url: det.url, title: known.title || titleHint || 'Vidéo YouTube', status: 'starting', percent: 0 };
     state.dlJobs[id] = job;
     updateDlPanel();
 
@@ -1036,6 +1088,18 @@
     } finally {
       if (jobId) fetchWithTimeout(bridgeURL('/job?id=' + encodeURIComponent(jobId)), { method: 'DELETE' }, 5000).catch(() => {});
     }
+  }
+
+  function downloadMany(list) {
+    let started = 0;
+    (list || []).forEach(it => {
+      if (!it || !it.videoId || !it.url) return;
+      if (isDlActive(state.dlJobs[it.videoId])) return;
+      downloadYouTube(it.url, it.title);
+      started++;
+    });
+    if (!started) toast('Tous les téléchargements sont déjà en cours ou terminés.');
+    else toast(plural(started, 'téléchargement') + ' lancé' + (started > 1 ? 's' : '') + ' (file du pont local).');
   }
 
   function emptyHTML(icon, title, text, extra = '') {
@@ -2341,6 +2405,12 @@
         renderEQ();
         saveSettings();
         break;
+      case 'toggle-enhance':
+        state.enhance = state.enhance === false;
+        applyEnhance();
+        saveSettings();
+        toast(state.enhance ? 'Amélioration auto activée.' : 'Amélioration auto désactivée.');
+        break;
       case 'sleep-set':
         setSleep(Number(el.dataset.min));
         break;
@@ -2400,7 +2470,21 @@
       }
       case 'yt-download': {
         const found = findYtResult(el.dataset.id);
-        if (found) downloadYouTube(found.it.url);
+        if (found) downloadYouTube(found.it.url, found.it.title);
+        break;
+      }
+      case 'yt-download-all':
+        if (!state.ytResults.length) { toast('Aucun résultat YouTube à télécharger.'); break; }
+        downloadMany(state.ytResults);
+        break;
+      case 'search-yt-download-all':
+        if (!state.searchYt.length) { toast('Aucun résultat YouTube à télécharger.'); break; }
+        downloadMany(state.searchYt);
+        break;
+      case 'saved-download-all': {
+        const list = state.online.filter(s => s.source === 'youtube' && s.url);
+        if (!list.length) { toast('Aucun lien YouTube enregistré.'); break; }
+        downloadMany(list);
         break;
       }
       case 'saved-download': {
@@ -2935,6 +3019,7 @@
     loadSettings();
     refreshBridge(true);
     applyAccent();
+    applyEnhance();
     renderAccentPicker();
     renderSidebar();
     initPWAInstall();

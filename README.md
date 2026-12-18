@@ -24,6 +24,10 @@ menu ⋮ → « Ajouter à l'écran d'accueil » pour l'installer comme applicat
 - Lecture : play/pause, précédent/suivant, aléatoire, répétition (hors / file / titre),
   avance de 5 s aux flèches, vitesse 0,75× à 2×, minuteur de sommeil (15/30/60 min).
 - Égaliseur 10 bandes (–12 à +12 dB) avec 7 presets : Plat, Bass, Vocal, Rock, Pop, Électro, Jazz.
+- **Amélioration auto du son** (activée par défaut, basculable dans Égaliseur ou Outils) :
+  filtre passe-haut 40 Hz, coupe de boue à 250 Hz, présence à 2,5 kHz, dureté réduite
+  vers 7 kHz, air à 11 kHz, avec préampli adaptatif et limiteur. S'applique aux titres
+  locaux et aux flux YouTube continus.
 - Visualiseur temps réel (Web Audio API) et pochettes génératives uniques par titre.
 - Bibliothèque : tri, filtres Tous / Favoris / Récents, recherche globale (titres, artistes, playlists).
 - Playlists : création, renommage, suppression, lecture et lecture aléatoire.
@@ -56,6 +60,9 @@ menu ⋮ → « Ajouter à l'écran d'accueil » pour l'installer comme applicat
   la musique continue écran verrouillé / application en arrière-plan, avec égaliseur,
   file d'attente, Media Session et commandes de notification. Sans pont, repli sur
   l'iframe YouTube officielle.
+- **Téléchargements en lot** : boutons « Tout télécharger » sur les résultats YouTube,
+  la recherche globale et la sélection en ligne ; le pont local met les tâches en file
+  (2 workers yt-dlp/ffmpeg en parallèle, file jusqu'à 30) et l'app suit chaque progression.
 - **Recherche globale + YouTube** : la barre de recherche en haut cherche dans la
   bibliothèque locale et interroge aussi YouTube (pont local, sinon clé API) pour afficher
   les mêmes cartes jouables/téléchargeables. La lecture et le téléchargement YouTube

@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com"/>
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
   <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&family=Righteous&display=swap" rel="stylesheet"/>
-  <link rel="stylesheet" href="styles.css?v=16"/>
+  <link rel="stylesheet" href="styles.css?v=17"/>
 </head>
 <body>
   <div class="ambient" aria-hidden="true"><span></span><span></span></div>
@@ -230,14 +230,24 @@
       <div class="np-panel" data-panel="eq">
         <div class="eq-head">
           <span>Égaliseur 10 bandes</span>
-          <button class="chip" id="eqToggle" data-action="toggle-eq">Activé</button>
+          <div class="eq-head-chips">
+            <button class="chip" id="enhanceToggle" data-action="toggle-enhance" title="Amélioration automatique du son">Auto activé</button>
+            <button class="chip" id="eqToggle" data-action="toggle-eq">Activé</button>
+          </div>
         </div>
-        <p class="tool-note" id="eqOnlineNote" hidden>L'égaliseur s'applique uniquement à votre bibliothèque locale, pas aux lectures en ligne.</p>
+        <p class="tool-note" id="eqOnlineNote">L'égaliseur et l'amélioration auto s'appliquent à votre bibliothèque locale et aux flux YouTube continus (pas au lecteur Spotify).</p>
         <div class="preset-row" id="presetRow"></div>
         <div class="eq-bands" id="eqBands"></div>
       </div>
 
       <div class="np-panel" data-panel="tools">
+        <div class="tool-block">
+          <h3>Amélioration auto du son</h3>
+          <div class="chip-row" id="enhanceRow">
+            <button class="chip" id="enhanceChip" data-action="toggle-enhance">Auto activé</button>
+          </div>
+          <p class="tool-note">Nettoie et clarifie le son : coupe les graves parasites (passe-haut 40 Hz), réduit la boue vers 250 Hz, ajoute présence et air, et limite la dureté vers 7 kHz. Fonctionne avec la bibliothèque locale et les flux YouTube continus.</p>
+        </div>
         <div class="tool-block">
           <h3>Minuteur de sommeil</h3>
           <div class="chip-row" id="sleepRow">
@@ -286,6 +296,6 @@
 
   <div class="menu" id="menu" aria-hidden="true"></div>
 
-  <script src="app.js?v=16"></script>
+  <script src="app.js?v=17"></script>
 </body>
 </html>
