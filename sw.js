@@ -1,5 +1,5 @@
 /* Auralis service worker — offline app shell (network-first) */
-const CACHE = 'auralis-shell-v13';
+const CACHE = 'auralis-shell-v14';
 const ASSETS = [
   './',
   './index.html',

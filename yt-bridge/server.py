@@ -6,7 +6,7 @@ The Auralis PWA (https://dilantv.github.io/auralis/) calls it to:
   - start a yt-dlp audio extraction (MP3),
   - follow progress,
   - fetch the resulting audio file and import it into the app library,
-  - and a copy is saved in the phone's Music/Auralis folder.
+  - and a copy is saved in the phone's Download/Auralis folder.
 
 Endpoints:
   GET    /health           -> {ok, ytdlp, saveDir, active}
@@ -87,11 +87,10 @@ def get_save_dir():
     """Phone storage folder visible in other apps (Music/Auralis)."""
     home = Path.home()
     candidates = [
-        home / "storage" / "music" / "Auralis",
-        Path("/storage/emulated/0/Music/Auralis"),
         home / "storage" / "downloads" / "Auralis",
         Path("/storage/emulated/0/Download/Auralis"),
-        home / "Music" / "Auralis",
+        home / "Download" / "Auralis",
+        home / "storage" / "music" / "Auralis",
         home / "auralis-downloads",
     ]
     for c in candidates:
@@ -106,6 +105,15 @@ def get_save_dir():
     fallback = home / "auralis-downloads"
     fallback.mkdir(parents=True, exist_ok=True)
     return fallback
+
+
+def save_dir_label(path):
+    text = str(path)
+    if "/Download/" in text or "/downloads/" in text:
+        return "Download/Auralis"
+    if "/Music/" in text or "/music/" in text:
+        return "Music/Auralis"
+    return f"Termux/{path.name}"
 
 
 def extract_video_id(url):
@@ -366,6 +374,7 @@ class Handler(BaseHTTPRequestHandler):
                 "ok": bool(YTDLP and FFMPEG),
                 "ytdlp": YTDLP_VERSION,
                 "saveDir": str(get_save_dir()),
+                "saveDirLabel": save_dir_label(get_save_dir()),
                 "active": active,
                 "error": None if (YTDLP and FFMPEG) else "yt-dlp ou ffmpeg introuvable",
             })

@@ -46,7 +46,7 @@ menu ⋮ → « Ajouter à l'écran d'accueil » pour l'installer comme applicat
   importés comme liens jouables via le lecteur officiel, sans téléchargement.
 - **Téléchargement YouTube hors-ligne** : bouton « Télécharger » (ou icône ↓ sur chaque
   résultat et chaque lien YouTube enregistré) → l'audio MP3 est extrait par yt-dlp, enregistré
-  dans **Musique/Auralis** sur le téléphone et ajouté à la bibliothèque Auralis (IndexedDB)
+  dans **Download/Auralis** sur le téléphone et ajouté à la bibliothèque Auralis (IndexedDB)
   pour l'écoute hors-ligne avec égaliseur et file d'attente.
 - **Recherche et suggestions automatiques** : avec le pont local, l'onglet En ligne charge
   automatiquement des résultats YouTube (dernière recherche, sinon « musique populaire »)
@@ -67,7 +67,7 @@ sh ~/auralis/yt-bridge/start.sh
 
 Laissez Termux ouvert (le pont prend un wake-lock), ouvrez Auralis → **En ligne** →
 « Vérifier » : le point passe au vert. Collez un lien YouTube puis **Télécharger**.
-Le MP3 est enregistré dans `~/storage/music/Auralis` (soit `Musique/Auralis`) et importé
+Le MP3 est enregistré dans `~/storage/downloads/Auralis` (soit `Download/Auralis`) et importé
 dans la bibliothèque pour l'écoute hors-ligne. Téléchargez uniquement des contenus que
 vous êtes en droit de conserver (propres, domaine public, licence libre) et respectez les
 CGU de YouTube et le droit d'auteur applicable.
@@ -81,7 +81,7 @@ CGU de YouTube et le droit d'auteur applicable.
 | `app.js` | État, IndexedDB, moteur audio + égaliseur, rendu, événements |
 | `icon.svg` / `logo.svg` | Logo original (A + ondes sonores, dégradé violet → cyan) |
 | `manifest.webmanifest` / `sw.js` | Installation PWA et cache hors-ligne |
-| `yt-bridge/server.py` | Pont local Termux (yt-dlp) : YouTube → MP3 → Musique/Auralis + app |
+| `yt-bridge/server.py` | Pont local Termux (yt-dlp) : YouTube → MP3 → Download/Auralis + app |
 | `yt-bridge/start.sh` | Lancement du pont avec wake-lock Termux |
 
 ## Limites

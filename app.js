@@ -10,7 +10,7 @@
   const esc = (str = '') => String(str).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const uid = () => 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
-  const APP_VERSION = 'v13';
+  const APP_VERSION = 'v14';
 
   function fmtTime(sec) {
     if (!isFinite(sec) || sec < 0) sec = 0;
@@ -651,12 +651,12 @@
       '<button class="btn btn-ghost" data-action="online-download">' + ICONS.download + '<span>Télécharger</span></button>' +
       '<button class="btn btn-ghost" data-action="online-paste">Coller</button>' +
       '</div>' +
-      '<p class="tool-note">Détection automatique des liens YouTube et Spotify. La vidéo YouTube est lue en audio seul ; Spotify utilise son lecteur officiel intégré (extraits de 30 s sans compte). « Télécharger » enregistre l\'audio de la vidéo YouTube dans Musique/Auralis et l\'ajoute à votre bibliothèque hors-ligne.</p>' +
+      '<p class="tool-note">Détection automatique des liens YouTube et Spotify. La vidéo YouTube est lue en audio seul ; Spotify utilise son lecteur officiel intégré (extraits de 30 s sans compte). « Télécharger » enregistre l\'audio de la vidéo YouTube dans Download/Auralis et l\'ajoute à votre bibliothèque hors-ligne.</p>' +
       '<div class="bridge-row" id="bridgeStatus">' + bridgeStatusHTML() + '</div>' +
       '<details class="yt-key bridge-help"><summary>Activer le téléchargement (pont local Termux)</summary>' +
       '<p class="tool-note" style="margin-top:10px">Le téléchargement passe par un petit serveur local (yt-dlp) qui tourne sur ce téléphone. Dans Termux, lancez :</p>' +
       '<p class="bridge-cmd">sh ~/auralis/yt-bridge/start.sh</p>' +
-      '<p class="tool-note">Laissez Termux ouvert, puis revenez ici et touchez « Vérifier ». Le MP3 est enregistré dans <b>Musique/Auralis</b> et ajouté à la bibliothèque pour l\'écoute hors-ligne. Téléchargez uniquement des contenus que vous êtes en droit de conserver.</p>' +
+      '<p class="tool-note">Laissez Termux ouvert, puis revenez ici et touchez « Vérifier ». Le MP3 est enregistré dans <b>Download/Auralis</b> et ajouté à la bibliothèque pour l\'écoute hors-ligne. Téléchargez uniquement des contenus que vous êtes en droit de conserver.</p>' +
       '</details>' +
       '<div class="dl-panel" id="dlPanel" hidden></div>' +
       (state.ytKey
@@ -806,7 +806,7 @@
         if (d && d.ok === false && d.error) {
           state.bridge = { ok: false, error: d.error };
         } else {
-          state.bridge = { ok: true, saveDir: d.saveDir || '', ytdlp: d.ytdlp || '' };
+          state.bridge = { ok: true, saveDir: d.saveDirLabel || d.saveDir || '', ytdlp: d.ytdlp || '' };
         }
       } catch (e) {
         state.bridge = { ok: false, error: (e && e.name === 'AbortError') ? 'délai dépassé' : 'injoignable' };
@@ -838,7 +838,7 @@
           const pct = Math.max(0, Math.min(100, Math.round(j.percent || 0)));
           let status;
           if (j.status === 'error') status = 'Erreur : ' + esc(j.error || 'inconnue');
-          else if (j.status === 'done') status = 'Terminé · ajouté à la bibliothèque' + (j.savedTo ? ' · enregistré dans Musique/Auralis' : '');
+          else if (j.status === 'done') status = 'Terminé · ajouté à la bibliothèque' + (j.savedTo ? ' · enregistré dans Download/Auralis' : '');
           else if (j.status === 'saving') status = 'Ajout à la bibliothèque…';
           else if (j.status === 'starting' || j.status === 'queued') status = 'Préparation…';
           else status = 'Téléchargement… ' + pct + '%';
@@ -953,7 +953,7 @@
       updateDlPanel();
       if (['home', 'library', 'search'].includes(state.view)) renderView();
       toast('« ' + title + ' » ' + (added ? 'ajouté à la bibliothèque hors-ligne' : 'déjà dans la bibliothèque') +
-        (meta.savedTo ? ' · enregistré dans Musique/Auralis' : '') + '.');
+        (meta.savedTo ? ' · enregistré dans Download/Auralis' : '') + '.');
     } catch (e) {
       job.status = 'error';
       job.error = (e && e.message) || 'erreur inconnue';
