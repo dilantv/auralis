@@ -1,5 +1,5 @@
 /* Auralis service worker — offline app shell (network-first) */
-const CACHE = 'auralis-shell-v11';
+const CACHE = 'auralis-shell-v12';
 const ASSETS = [
   './',
   './index.html',
@@ -29,8 +29,9 @@ self.addEventListener('fetch', event => {
   if (req.method !== 'GET' || !req.url.startsWith(self.location.origin)) return;
 
   // Network-first so updates (app.js, styles.css) apply immediately; cache for offline.
+  // 'no-cache' forces revalidation with GitHub Pages instead of the 10-minute HTTP cache.
   event.respondWith(
-    fetch(req)
+    fetch(req, { cache: 'no-cache' })
       .then(res => {
         if (res && res.ok) {
           const copy = res.clone();

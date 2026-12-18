@@ -127,6 +127,9 @@
     onlineQuery: '',
     ytKey: '',
     ytResults: [],
+    ytLastQuery: '',
+    ytAutoQuery: '',
+    ytAutoTried: false,
     bridgeUrl: defaultSettings.bridgeUrl,
     bridge: { ok: null },
     dlJobs: {}
@@ -147,7 +150,7 @@
         playCounts: state.playCounts, online: state.online, accent: state.accent, shuffle: state.shuffle,
         repeat: state.repeat, volume: state.volume, muted: state.muted,
         speed: state.speed, sort: state.sort, eq: state.eq, ytKey: state.ytKey,
-        bridgeUrl: state.bridgeUrl
+        ytLastQuery: state.ytLastQuery, bridgeUrl: state.bridgeUrl
       }));
     } catch (e) { /* quota */ }
   }
@@ -170,6 +173,7 @@
       if (typeof s.speed === 'number') state.speed = s.speed;
       if (typeof s.sort === 'string') state.sort = s.sort;
       if (typeof s.ytKey === 'string') state.ytKey = s.ytKey;
+      if (typeof s.ytLastQuery === 'string') state.ytLastQuery = s.ytLastQuery;
       if (typeof s.bridgeUrl === 'string' && /^https?:\/\//.test(s.bridgeUrl)) state.bridgeUrl = s.bridgeUrl.replace(/\/+$/, '');
       if (s.eq && Array.isArray(s.eq.gains) && s.eq.gains.length === 10) {
         state.eq.gains = s.eq.gains.map(g => clamp(Number(g) || 0, -12, 12));
@@ -658,13 +662,14 @@
         : '<details class="yt-key"><summary>Activer la recherche YouTube (clé API)</summary>' +
           '<div class="yt-key-body"><input id="ytKeyInput" type="password" placeholder="Clé API YouTube Data v3" autocomplete="off" spellcheck="false"/>' +
           '<button class="btn btn-primary" data-action="save-yt-key">Enregistrer</button></div>' +
-          '<p class="tool-note">Sans clé, une recherche lance directement les résultats en audio. Avec une clé, vous choisissez les vidéos à écouter. La clé reste sur cet appareil : Google Cloud → YouTube Data API v3 → Identifiants → Clé API.</p>' +
+          '<p class="tool-note">Sans clé, la recherche utilise le pont local (yt-dlp) pour afficher des résultats à choisir ; si le pont est arrêté, elle lance directement les résultats en audio. Avec une clé, la recherche passe par l\'API officielle. La clé reste sur cet appareil : Google Cloud → YouTube Data API v3 → Identifiants → Clé API.</p>' +
           '</details>') +
       '</div>';
 
     if (state.ytResults.length) {
+      const autoQ = state.ytAutoQuery && state.ytAutoQuery === state.ytLastQuery ? state.ytAutoQuery : '';
       html += '<div class="section-head" style="margin-bottom:12px"><div><h2 style="margin:0;font-size:19px;font-weight:600">Résultats YouTube</h2>' +
-        '<p style="margin:2px 0 0;font-size:12.5px;color:var(--muted-2)">Choisissez ce que vous voulez écouter</p></div>' +
+        '<p style="margin:2px 0 0;font-size:12.5px;color:var(--muted-2)">' + (autoQ ? 'Chargés automatiquement · « ' + esc(autoQ) + ' »' : 'Choisissez ce que vous voulez écouter') + '</p></div>' +
         '<div class="toolbar-left"><button class="btn btn-ghost" data-action="yt-play-all">' + ICONS.play + '<span>Tout lire</span></button>' +
         '<button class="btn btn-ghost" data-action="yt-save-all">' + ICONS.bookmark + '<span>Tout enregistrer</span></button>' +
         '<button class="btn btn-ghost" data-action="yt-clear">Effacer</button></div></div>' +
@@ -681,9 +686,69 @@
     return html;
   }
 
+  async function searchYouTubeBridge(q, limit = 12) {
+    const res = await fetchWithTimeout(bridgeURL('/search?q=' + encodeURIComponent(q) + '&n=' + limit), {}, 35000);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'recherche impossible');
+    return (data.items || []).filter(it => it && it.videoId).map(it => ({
+      source: 'youtube', kind: 'video', key: 'youtube:' + it.videoId, videoId: it.videoId,
+      url: it.url || ('https://www.youtube.com/watch?v=' + it.videoId),
+      title: it.title || 'Vidéo YouTube', artist: it.artist || 'YouTube',
+      thumb: it.thumb || ('https://i.ytimg.com/vi/' + it.videoId + '/mqdefault.jpg'),
+      duration: Number(it.duration) || 0
+    }));
+  }
+
+  let ytSearching = false;
+
   async function searchYouTube(q) {
-    if (!state.ytKey) return;
-    state.onlineQuery = q;
+    const query = String(q || '').trim();
+    if (!query || ytSearching) return;
+    state.onlineQuery = query;
+    state.ytLastQuery = query;
+    state.ytAutoTried = false;
+    saveSettings();
+    if (state.ytKey) return searchYouTubeApi(query);
+    const bridgeOk = (state.bridge && state.bridge.ok === true) ? true : await refreshBridge(true);
+    if (bridgeOk) {
+      ytSearching = true;
+      toast('Recherche YouTube…');
+      try {
+        const items = await searchYouTubeBridge(query);
+        state.ytResults = items;
+        state.ytAutoQuery = '';
+        if (state.view === 'online') renderView();
+        toast(items.length ? plural(items.length, 'résultat') + ' YouTube.' : 'Aucun résultat YouTube.');
+      } catch (e) {
+        toast('Recherche YouTube impossible : ' + ((e && e.message) || 'erreur réseau'));
+      } finally {
+        ytSearching = false;
+      }
+      return;
+    }
+    playOnline({ source: 'youtube', kind: 'search', key: 'youtube:search:' + query, query, url: '', title: 'Recherche : ' + query, artist: 'Résultats YouTube' });
+    toast('Recherche lue en audio seule. Lancez le pont local pour choisir et télécharger.');
+  }
+
+  async function autoLoadYouTube() {
+    if (ytSearching || state.ytResults.length || state.ytAutoTried) return;
+    if (!state.bridge || state.bridge.ok !== true) return;
+    const q = (state.ytLastQuery || 'musique populaire').trim();
+    if (!q) return;
+    ytSearching = true;
+    state.ytAutoTried = true;
+    try {
+      const items = await searchYouTubeBridge(q, 12);
+      if (items.length && !state.ytResults.length) {
+        state.ytResults = items;
+        state.ytAutoQuery = q;
+        if (state.view === 'online') renderView();
+      }
+    } catch (e) { /* chargement silencieux */ }
+    finally { ytSearching = false; }
+  }
+
+  async function searchYouTubeApi(q) {
     toast('Recherche YouTube…');
     try {
       const url = 'https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoEmbeddable=true&maxResults=12&q=' +
@@ -703,6 +768,7 @@
           ('https://i.ytimg.com/vi/' + it.id.videoId + '/mqdefault.jpg')
       }));
       state.ytResults = items;
+      state.ytAutoQuery = '';
       if (state.view === 'online') renderView();
       toast(items.length ? plural(items.length, 'résultat') + ' YouTube.' : 'Aucun résultat YouTube.');
     } catch (e) {
@@ -931,7 +997,7 @@
     if (state.view === 'online') {
       bindOnlineInput();
       updateDlPanel();
-      refreshBridge();
+      refreshBridge(true).then(ok => { if (ok) autoLoadYouTube(); });
     }
   }
 
@@ -2145,12 +2211,7 @@
           playOnline(links[0], links);
         } else {
           state.onlineQuery = text;
-          if (state.ytKey) {
-            searchYouTube(text);
-          } else {
-            playOnline({ source: 'youtube', kind: 'search', key: 'youtube:search:' + text, query: text, url: '', title: 'Recherche : ' + text, artist: 'Résultats YouTube' });
-            toast('Ajoutez une clé API YouTube pour choisir parmi les résultats.');
-          }
+          searchYouTube(text);
         }
         break;
       }
@@ -2690,7 +2751,17 @@
     }
 
     if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-      navigator.serviceWorker.register('sw.js').catch(() => {});
+      const hadController = !!navigator.serviceWorker.controller;
+      navigator.serviceWorker.register('sw.js').then(reg => {
+        reg.update().catch(() => {});
+        setInterval(() => reg.update().catch(() => {}), 60 * 60 * 1000);
+      }).catch(() => {});
+      let swReloaded = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (!hadController || swReloaded) return;
+        swReloaded = true;
+        location.reload();
+      });
     }
   }
 

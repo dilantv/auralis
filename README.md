@@ -48,6 +48,9 @@ menu ⋮ → « Ajouter à l'écran d'accueil » pour l'installer comme applicat
   résultat et chaque lien YouTube enregistré) → l'audio MP3 est extrait par yt-dlp, enregistré
   dans **Musique/Auralis** sur le téléphone et ajouté à la bibliothèque Auralis (IndexedDB)
   pour l'écoute hors-ligne avec égaliseur et file d'attente.
+- **Recherche et suggestions automatiques** : avec le pont local, l'onglet En ligne charge
+  automatiquement des résultats YouTube (dernière recherche, sinon « musique populaire »)
+  sans clé API, et la barre de recherche interroge YouTube via yt-dlp.
 - Raccourcis : Espace lecture, ←/→ ±5 s, M muet, S aléatoire, F favori, Échap fermer.
 
 ## Télécharger depuis YouTube (pont local Termux)

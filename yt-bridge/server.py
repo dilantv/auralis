@@ -47,6 +47,9 @@ MIME = {
 
 JOBS = {}
 JOBS_LOCK = threading.Lock()
+SEARCH_CACHE = {}
+SEARCH_CACHE_TTL = 300
+SEARCH_LOCK = threading.Lock()
 
 
 def find_binary(name, extra_paths=()):
@@ -128,6 +131,51 @@ def extract_video_id(url):
     if m:
         return m.group(1)
     return None
+
+
+def search_youtube(query, limit=12):
+    """Search YouTube via yt-dlp flat playlist (no API key needed)."""
+    if not YTDLP:
+        raise RuntimeError("yt-dlp introuvable dans Termux")
+    key = (query.lower(), limit)
+    now = time.time()
+    with SEARCH_LOCK:
+        hit = SEARCH_CACHE.get(key)
+        if hit and now - hit[0] < SEARCH_CACHE_TTL:
+            return hit[1]
+    cmd = [
+        YTDLP, "--flat-playlist", "--dump-single-json", "--no-warnings", "--no-color",
+        f"ytsearch{limit}:{query}",
+    ]
+    try:
+        out = subprocess.check_output(cmd, text=True, timeout=30, stderr=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("recherche YouTube trop lente")
+    except subprocess.CalledProcessError:
+        raise RuntimeError("recherche YouTube impossible")
+    try:
+        data = json.loads(out)
+    except ValueError:
+        raise RuntimeError("réponse yt-dlp invalide")
+    items = []
+    for e in (data.get("entries") or []):
+        vid = e.get("id")
+        if not vid or not VIDEO_ID_RE.match(str(vid)):
+            continue
+        items.append({
+            "videoId": vid,
+            "title": e.get("title") or "Vidéo YouTube",
+            "artist": e.get("uploader") or e.get("channel") or "YouTube",
+            "duration": e.get("duration") or 0,
+            "thumb": f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg",
+            "url": f"https://www.youtube.com/watch?v={vid}",
+        })
+    with SEARCH_LOCK:
+        SEARCH_CACHE[key] = (now, items)
+        if len(SEARCH_CACHE) > 40:
+            for k in sorted(SEARCH_CACHE, key=lambda k: SEARCH_CACHE[k][0])[:15]:
+                SEARCH_CACHE.pop(k, None)
+    return items
 
 
 def safe_name(text, fallback="audio"):
@@ -321,6 +369,21 @@ class Handler(BaseHTTPRequestHandler):
                 "active": active,
                 "error": None if (YTDLP and FFMPEG) else "yt-dlp ou ffmpeg introuvable",
             })
+
+        if u.path == "/search":
+            query = (qs.get("q") or [""])[0].strip()[:120]
+            if not query:
+                return self.send_json(400, {"error": "requête vide"})
+            try:
+                limit = int((qs.get("n") or ["12"])[0])
+            except ValueError:
+                limit = 12
+            limit = max(1, min(20, limit))
+            try:
+                items = search_youtube(query, limit)
+            except RuntimeError as exc:
+                return self.send_json(502, {"error": str(exc)})
+            return self.send_json(200, {"query": query, "items": items})
 
         if u.path == "/progress":
             job = self.job_for((qs.get("id") or [""])[0])
