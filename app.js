@@ -10,7 +10,7 @@
   const esc = (str = '') => String(str).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const uid = () => 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
-  const APP_VERSION = 'v17';
+  const APP_VERSION = 'v18';
 
   function fmtTime(sec) {
     if (!isFinite(sec) || sec < 0) sec = 0;
@@ -2063,7 +2063,48 @@
 
   const isAudioFile = f => !!f && ((f.type && f.type.startsWith('audio/')) || /\.(mp3|m4a|aac|wav|ogg|oga|opus|flac|webm|wma)$/i.test(f.name || ''));
 
+  async function scanNativeLibrary() {
+    let list = [];
+    try {
+      const raw = window.AuralisNative.listDeviceAudio();
+      if (raw) list = JSON.parse(raw);
+    } catch (e) { list = []; }
+    if (!Array.isArray(list) || !list.length) {
+      toast('Aucun fichier audio trouvé. Autorisez l\'accès à l\'audio puis réessayez.');
+      return;
+    }
+    const existing = new Set(state.tracks.map(t => (t.fileName || '') + '|' + (t.size || 0)));
+    const todo = list.filter(it => it && it.name && !existing.has(it.name + '|' + (Number(it.size) || 0)));
+    if (!todo.length) { toast('Ces titres sont déjà dans la bibliothèque.'); return; }
+    const files = [];
+    let done = 0;
+    for (const it of todo) {
+      const name = String(it.name);
+      const key = name + '|' + (Number(it.size) || 0);
+      if (existing.has(key)) continue;
+      const base = (window.AuralisNative && typeof window.AuralisNative.localFileBase === 'function')
+        ? window.AuralisNative.localFileBase() : bridgeBase();
+      try {
+        const res = await fetchWithTimeout(base + '/localfile?id=' + encodeURIComponent(it.id), {}, 30000);
+        if (res.ok) {
+          const blob = await res.blob();
+          const type = it.type || blob.type || 'audio/mpeg';
+          files.push(new File([blob], name, { type }));
+          existing.add(key);
+        }
+      } catch (e) { /* fichier illisible */ }
+      done++;
+      if (done % 15 === 0) toast('Analyse ' + done + '/' + todo.length + '…');
+    }
+    if (!files.length) { toast('Aucun fichier audio lisible trouvé.'); return; }
+    await importFiles(files);
+  }
+
   async function scanFolder() {
+    if (window.AuralisNative && typeof window.AuralisNative.listDeviceAudio === 'function') {
+      await scanNativeLibrary();
+      return;
+    }
     if (typeof window.showDirectoryPicker !== 'function') { $('#folderInput').click(); return; }
     let dir;
     try {
